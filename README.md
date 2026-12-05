@@ -12,4 +12,5 @@ A lightweight, portable Windows utility to manually toggle the taskbar's auto-hi
 
 1. **Download** `toggle-autohide-taskbar.bat` (or clone this repository):
    ```bash
-   git clone [https://github.com/aeriforion/toggle-autohide-taskbar.git](https://github.com/aeriforion/toggle-autohide-taskbar.git)
+it clone https://github.com/aeriforion/toggle-autohide-taskbar.git
+(https://github.com/aeriforion/toggle-autohide-taskbar.git)
