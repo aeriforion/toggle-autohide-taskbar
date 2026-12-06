@@ -5,67 +5,66 @@
 setlocal
 cls
 
-rem ===== PEMASANG: cukup klik dua kali file ini satu kali =====
+rem ===== INSTALLER =====
+set "APP=ToggleTaskbar.exe"
+set "DEST=%LOCALAPPDATA%\ToggleTaskbar"
+set "EXE=%DEST%\%APP%"
+
+rem Find the C# compiler that ships with Windows
 set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist "%CSC%" set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
-if not exist "%CSC%" (
-    echo GAGAL: compiler C# bawaan Windows tidak ditemukan.
+if not exist "%CSC%" (set "MSG=C# compiler not found." & goto :fail)
+
+rem Stop here if the program is already running
+tasklist /fi "imagename eq %APP%" | find /i "%APP%" >nul
+if not errorlevel 1 (
+    echo %APP% is already running. Nothing was changed.
+    echo To reinstall, end it in Task Manager, then run this file again.
     pause
-    exit /b 1
+    exit /b 0
 )
 
-set "DEST=%LOCALAPPDATA%\ToggleTaskbar"
+echo Building the program...
 if not exist "%DEST%" mkdir "%DEST%"
+"%CSC%" /nologo /target:winexe /out:"%EXE%" "%~f0"
+if errorlevel 1 (set "MSG=Build failed. See the compiler output above." & goto :fail)
 
-rem Hentikan versi lama jika sedang berjalan
-taskkill /f /im ToggleTaskbar.exe >nul 2>&1
-timeout /t 1 /nobreak >nul
+echo Adding it to Windows startup...
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $link=Join-Path ([Environment]::GetFolderPath('Startup')) 'Toggle Taskbar.lnk'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($link); $s.TargetPath=$env:EXE; $s.Save()"
+if errorlevel 1 (set "MSG=Could not create the startup shortcut." & goto :fail)
 
-echo Membuat program...
-"%CSC%" /nologo /target:winexe /out:"%DEST%\ToggleTaskbar.exe" "%~f0"
-if errorlevel 1 (
-    echo GAGAL: program tidak bisa dibuat. Lihat pesan error di atas.
-    pause
-    exit /b 1
-)
-
-echo Mengatur agar aktif otomatis setiap login...
-powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $old=Join-Path ([Environment]::GetFolderPath('Desktop')) 'Toggle Taskbar.lnk'; if (Test-Path $old) { Remove-Item $old }; $w=New-Object -ComObject WScript.Shell; $s=$w.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Startup')) 'Toggle Taskbar.lnk')); $s.TargetPath=Join-Path $env:LOCALAPPDATA 'ToggleTaskbar\ToggleTaskbar.exe'; $s.Save()"
-if errorlevel 1 (
-    echo GAGAL: tidak bisa mengatur startup.
-    pause
-    exit /b 1
-)
-
-echo Menjalankan program di latar belakang...
-start "" "%DEST%\ToggleTaskbar.exe"
+echo Starting the program...
+start "" "%EXE%"
 timeout /t 2 /nobreak >nul
-tasklist /fi "imagename eq ToggleTaskbar.exe" | find /i "ToggleTaskbar.exe" >nul
-if errorlevel 1 (
-    echo GAGAL: program tidak berjalan. Mungkin diblokir antivirus atau Smart App Control.
-    pause
-    exit /b 1
-)
+tasklist /fi "imagename eq %APP%" | find /i "%APP%" >nul
+if errorlevel 1 (set "MSG=The program is not running. Antivirus or Smart App Control may have blocked it." & goto :fail)
 
 echo.
-echo SELESAI. Jendela ini boleh ditutup.
-echo Tekan Alt+X kapan saja untuk mengaktifkan atau menonaktifkan auto-hide taskbar.
+echo DONE. You can close this window.
+echo Press Alt+X to turn taskbar auto-hide on or off.
 pause
 exit /b 0
+
+:fail
+echo FAILED: %MSG%
+pause
+exit /b 1
 */
 
-// ===== PROGRAM: berjalan di latar belakang dan menunggu Alt+X =====
+// ===== PROGRAM: runs in the background and waits for Alt+X =====
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 
 class ToggleTaskbar
 {
+    // Hotkey
     const uint MOD_ALT = 0x1;
-    const uint MOD_NOREPEAT = 0x4000;    // ditahan lama tetap dihitung sekali
-    const uint HOTKEY_KEY = 0x58;        // huruf X
-
+    const uint MOD_NOREPEAT = 0x4000;   // holding the keys counts only once
+    const uint VK_X = 0x58;
     const uint WM_HOTKEY = 0x312;
+
+    // Taskbar state
     const uint ABM_GETSTATE = 0x4;
     const uint ABM_SETSTATE = 0xA;
     const uint ABS_AUTOHIDE = 0x1;
@@ -116,36 +115,36 @@ class ToggleTaskbar
 
     static void Main()
     {
-        bool isNew;
-        using (Mutex mutex = new Mutex(true, "Local\\ToggleTaskbarHotkey", out isNew))
+        bool isFirstInstance;
+        using (Mutex mutex = new Mutex(true, "Local\\ToggleTaskbarHotkey", out isFirstInstance))
         {
-            if (!isNew) return;              // sudah berjalan
+            if (!isFirstInstance) return;
 
-            if (!RegisterHotKey(IntPtr.Zero, 1, MOD_ALT | MOD_NOREPEAT, HOTKEY_KEY))
+            if (!RegisterHotKey(IntPtr.Zero, 1, MOD_ALT | MOD_NOREPEAT, VK_X))
             {
-                MessageBox(IntPtr.Zero, "Alt+X gagal didaftarkan. Kemungkinan sudah dipakai aplikasi lain.",
+                MessageBox(IntPtr.Zero, "Could not register Alt+X. Another application is probably using it.",
                            "ToggleTaskbar", 0x30);
                 return;
             }
 
-            // Program diam di sini, tidak mengubah apa pun sampai Alt+X ditekan
+            // Wait for the hotkey
             MSG msg;
             while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
             {
-                if (msg.message == WM_HOTKEY) Toggle();
+                if (msg.message == WM_HOTKEY) ToggleAutoHide();
             }
         }
     }
 
-    static void Toggle()
+    static void ToggleAutoHide()
     {
         APPBARDATA data = new APPBARDATA();
         data.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
-        data.hWnd = FindWindow("Shell_TrayWnd", null);   // jendela taskbar
+        data.hWnd = FindWindow("Shell_TrayWnd", null);   // the taskbar window
         if (data.hWnd == IntPtr.Zero) return;
 
         ulong state = SHAppBarMessage(ABM_GETSTATE, ref data).ToUInt64();
-        bool hide = (state & ABS_AUTOHIDE) == 0;         // kebalikan status sekarang
+        bool hide = (state & ABS_AUTOHIDE) == 0;         // opposite of the current state
 
         data.lParam = (IntPtr)(int)(hide ? ABS_AUTOHIDE : ABS_ALWAYSONTOP);
         SHAppBarMessage(ABM_SETSTATE, ref data);
